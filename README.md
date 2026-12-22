@@ -19,10 +19,29 @@ already rated.
 Docker with Compose. The image is based on `spark:3.5.8-scala2.12-java17-python3-ubuntu`, which contains
 Spark 3.5.8, Java 17 and Python 3.10.
 
+## Demo
+
+Download [MovieLens 100K](https://grouplens.org/datasets/movielens/100k/), unpack it to `data/ml-100k` and
+make it readable for the user in the container:
+
+```bash
+unzip ml-100k.zip -d data
+chmod -R a+rX data/ml-100k
+```
+
+The demo trains the model, reports the test RMSE, and prints the favourite and the recommended movies of a
+user:
+
+```bash
+docker compose run --rm --build --entrypoint python3 app examples/movielens_demo.py --user 196
+```
+
+To run it on the cluster described below, add `--master spark://master:7077`.
+
 ## Run
 
 Put a Parquet file with the columns `i` (item), `u` (user) and `r` (rating) into `data/`. The containers see
-that directory as `/input`.
+that directory as `/input`. The file must be readable by everyone (`chmod a+r`).
 
 ### Local mode
 
