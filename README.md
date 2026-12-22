@@ -82,22 +82,24 @@ docker compose run --rm -T --entrypoint tar app -C /output -c top_n.parquet | ta
 
 ## Development
 
+The image contains uv and Python 3.14, and installs the versions in `uv.lock`. Change the dependencies with
+`uv add` or `uv lock --upgrade`, commit `pyproject.toml` and `uv.lock`, and rebuild the image. PySpark is not
+among them, because the base image provides it.
+
 ### Set up the Git hooks
 
-Create a Python 3.11 environment with [uv](https://docs.astral.sh/uv/) and install
-[prek](https://prek.j178.dev) in it:
+Create the Python 3.14 environment with [uv](https://docs.astral.sh/uv/). It contains
+[prek](https://prek.j178.dev), which manages the hooks:
 
 ```bash
-uv venv --python 3.11
-source .venv/bin/activate
-uv pip install prek
-prek install -t pre-commit -t commit-msg
+uv sync
+uv run prek install -t pre-commit -t commit-msg
 ```
 
 The hooks in `prek.toml` now run on every commit. To run them on all files:
 
 ```bash
-prek run --all-files
+uv run prek run --all-files
 ```
 
 ### Run the tests
@@ -107,8 +109,7 @@ The tests run in Docker and start their own local Spark, so no cluster is needed
 ```bash
 docker compose run --rm --build -u root \
   -v ./tests:/app/tests:ro \
-  -v ./pyproject.toml:/app/pyproject.toml:ro \
-  --entrypoint sh app -c "pip3 install -q pytest && python3 -m pytest -p no:cacheprovider"
+  --entrypoint uv app run --locked pytest -p no:cacheprovider
 ```
 
 To run only some of them, add a path such as `tests/test_kernel.py` after `no:cacheprovider`.
@@ -118,5 +119,5 @@ To run only some of them, add a path such as `tests/test_kernel.py` after `no:ca
 - [Factorization Meets the Neighborhood: A Multifaceted Collaborative Filtering Model. Yehuda Koren, KDD’08](https://www.cs.rochester.edu/twiki/pub/Main/HarpSeminar/Factorization_Meets_the_Neighborhood-_a_Multifaceted_Collaborative_Filtering_Model.pdf)
 - [Spark: Cluster Computing with Working Sets](https://www.usenix.org/legacy/event/hotcloud10/tech/full_papers/Zaharia.pdf)
 - [Scaling Collaborative Filtering with PySpark](https://engineeringblog.yelp.com/2018/05/scaling-collaborative-filtering-with-pyspark.html)
-- [Spark Standalone Mode](https://spark.apache.org/docs/3.5.8/spark-standalone.html)
+- [Spark Standalone Mode](https://spark.apache.org/docs/4.3.0/spark-standalone.html)
 - [NicolasHug/Surprise](https://github.com/NicolasHug/Surprise)

@@ -1,5 +1,6 @@
 *
-!requirements.txt
+!pyproject.toml
+!uv.lock
 !spark_svdpp
 !examples
 **/__pycache__
