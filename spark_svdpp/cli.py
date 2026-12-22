@@ -5,9 +5,9 @@ import logging
 
 from pyspark.sql import DataFrame, SparkSession
 
-from .algos.svdpp import SVDpp, SVDppConfig
-from .utils.dataset import Columns
-from .utils.split import split_by_user
+from spark_svdpp.algos.svdpp import SVDpp, SVDppConfig
+from spark_svdpp.utils.dataset import Columns
+from spark_svdpp.utils.split import split_by_user
 
 logger = logging.getLogger(__name__)
 

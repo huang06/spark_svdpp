@@ -3,7 +3,7 @@
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
 
-from .dataset import DEFAULT_COLUMNS, Columns, clean_ratings
+from spark_svdpp.utils.dataset import DEFAULT_COLUMNS, Columns, clean_ratings
 
 
 def split_by_user(

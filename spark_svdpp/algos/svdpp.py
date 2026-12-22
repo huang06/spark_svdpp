@@ -23,8 +23,7 @@ from pyspark.sql.types import (
     StructType,
 )
 
-from ..utils.dataset import DEFAULT_COLUMNS, Columns, clean_ratings, index_items
-from .kernel import (
+from spark_svdpp.algos.kernel import (
     ItemParams,
     SVDppConfig,
     UpdateSum,
@@ -33,6 +32,7 @@ from .kernel import (
     train_block,
     user_vectors,
 )
+from spark_svdpp.utils.dataset import DEFAULT_COLUMNS, Columns, clean_ratings, index_items
 
 logger = logging.getLogger(__name__)
 
