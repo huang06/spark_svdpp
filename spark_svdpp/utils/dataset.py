@@ -1,100 +1,54 @@
-"""Dataset."""
-from typing import Any
+"""Validate and index rating data."""
 
-import numpy as np
-import pyspark
+from typing import NamedTuple
+
+from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
-from pyspark.sql.types import IntegerType
-
-DEFAULT_ITEM_COL = 'i'
-DEFAULT_USER_COL = 'u'
-DEFAULT_RATING_COL = 'r'
-DEFAULT_NUM_PARTITIONS = 5
+from pyspark.sql.types import IntegerType, StructField, StructType
 
 
-class Dataset:
-    """Dataset class."""
+class Columns(NamedTuple):
+    """Names of the rating columns."""
 
-    item_id_index: dict[int, int]
-    user_id_index: dict[int, int]
-    item_index_id: dict[int, int]
-    user_index_id: dict[int, int]
-    train: Any  # TODO: improve type hint
-    n_items: int
-    n_users: int
-    ur: dict[int, list[int]]
+    item: str = 'i'
+    user: str = 'u'
+    rating: str = 'r'
 
-    def get_samples(self, k: int) -> Any:  # TODO: improve type hint
-        def get_samples_local(par, k):
-            assert len(par[0]) == len(par[1])
-            assert k >= 1
-            n_elements = len(par[0])
-            n_samples = min(n_elements, k)
-            indices = np.random.choice(range(n_elements), n_samples).tolist()
-            return ([par[0][idx] for idx in indices], [par[1][idx] for idx in indices])
+    @property
+    def prediction(self) -> str:
+        """Name of the prediction column."""
+        return f'{self.rating}_pred'
 
-        return self.train.map(lambda par: get_samples_local(par, k))
 
-    def load_dataset(
-        self,
-        spark: pyspark.sql.SparkSession,
-        path: str,
-        item_col: str = DEFAULT_ITEM_COL,
-        user_col: str = DEFAULT_USER_COL,
-        rating_col: str = DEFAULT_RATING_COL,
-        n_pars: int = DEFAULT_NUM_PARTITIONS,
-    ) -> None:
-        """Load dataset."""
-        # check parameters
-        if not isinstance(spark, pyspark.sql.SparkSession):
-            raise TypeError
-        if not isinstance(path, str):
-            raise TypeError
-        if not isinstance(n_pars, int) or n_pars <= 0:
-            raise ValueError
+DEFAULT_COLUMNS = Columns()
 
-        # TODO split data into training data and validation data
 
-        sdf1 = spark.read.parquet(path)
-        colnames = set(sdf1.columns)
+def clean_ratings(ratings: DataFrame, columns: Columns = DEFAULT_COLUMNS) -> DataFrame:
+    """Return (user, item, rating) rows with one row per pair; repeated ratings of a pair are averaged."""
+    missing = [name for name in columns if name not in ratings.columns]
+    if missing:
+        raise ValueError(f'columns {missing} not in data, which has {ratings.columns}')
+    selected = ratings.select(columns.user, columns.item, F.col(columns.rating).cast('double'))
+    invalid = F.isnan(columns.rating)
+    for name in columns:
+        invalid = invalid | F.col(name).isNull()
+    n_invalid = selected.filter(invalid).count()
+    if n_invalid:
+        raise ValueError(f'{n_invalid} rows have a null user, a null item or an invalid rating')
+    return selected.groupBy(columns.user, columns.item).agg(F.avg(columns.rating).alias(columns.rating))
 
-        # check column names
-        for colname in (item_col, user_col, rating_col):
-            if colname not in colnames:
-                raise ValueError(f'column {colname} not in data')
 
-        # make mapper
-        item_index_id = {
-            iidx: iid
-            for iidx, iid in enumerate(sdf1.select(item_col).distinct().rdd.map(lambda x: x[0]).collect())
-        }
-        user_index_id = {
-            uidx: uid
-            for uidx, uid in enumerate(sdf1.select(user_col).distinct().rdd.map(lambda x: x[0]).collect())
-        }
-        item_id_index = {iid: iidx for iidx, iid in item_index_id.items()}
-        user_id_index = {uid: uidx for uidx, uid in user_index_id.items()}
-        mapforwardI = F.udf(item_id_index.get, IntegerType())
-        mapforwardU = F.udf(user_id_index.get, IntegerType())
-        sdf2 = sdf1.withColumn(item_col, mapforwardI(sdf1[item_col])).withColumn(
-            user_col, mapforwardU(sdf1[user_col])
-        )
-        ur = (
-            sdf2.groupby(user_col).agg(F.collect_set(item_col)).rdd.collectAsMap()
-        )  # return a dict: key denotes user_index, value denotes item_indices user interacted.
-
-        # TODO should we eliminate the redundant map-processes ?
-        # sdf2.map(lambda row: (row[item_col], row[user_col], row[rating_col])).repartition(5).glom()
-        rdd = sdf2.rdd.repartition(n_pars).cache()
-        rdd_r = rdd.map(lambda row: row[rating_col]).glom()
-        rdd_iu = rdd.map(lambda row: (row[item_col], row[user_col])).glom()
-        rdd_iur = rdd_iu.zip(rdd_r)
-
-        self.ur = ur
-        self.n_items = len(item_index_id)
-        self.n_users = len(user_index_id)
-        self.item_id_index = item_id_index
-        self.user_id_index = user_id_index
-        self.item_index_id = item_index_id
-        self.user_index_id = user_index_id
-        self.train = rdd_iur
+def index_items(ratings: DataFrame, columns: Columns = DEFAULT_COLUMNS) -> tuple[list, DataFrame]:
+    """Return the sorted item IDs and the ratings as (user, item_index, rating) rows."""
+    item_ids = [row[0] for row in ratings.select(columns.item).distinct().orderBy(columns.item).collect()]
+    schema = StructType(
+        [
+            StructField(columns.item, ratings.schema[columns.item].dataType),
+            StructField('item_index', IntegerType()),
+        ]
+    )
+    index = ratings.sparkSession.createDataFrame([(item, n) for n, item in enumerate(item_ids)], schema)
+    indexed = ratings.join(F.broadcast(index), columns.item).select(
+        columns.user, 'item_index', columns.rating
+    )
+    return item_ids, indexed

@@ -1,5 +1,6 @@
-pre-commit
-flake8
-pylint
+-r requirements.txt
 mypy
+prek
+pyspark==3.5.8
 pytest
+ruff

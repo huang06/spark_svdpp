@@ -1,22 +1,28 @@
-import os
+"""Split ratings into training and test data."""
 
-import pyspark.sql.functions as f
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, Window
+from pyspark.sql import functions as F
 
-spark = SparkSession.builder.master('local[*]').getOrCreate()
-sc = spark.sparkContext
-seed = 9999
+from .dataset import DEFAULT_COLUMNS, Columns, clean_ratings
 
-current_dir = os.getcwd()
-dataset = spark.read.parquet(f"file://{current_dir}/dataset.parquet")
 
-dataset.cache().count()
-print('set uids')
-uids = dataset.select('u').distinct().rdd.flatMap(lambda e: e).takeSample(False, 1000, seed)
-print('get train set')
-dataset_test = dataset.filter(f.col('u').isin(uids))
-print('get test set')
-dataset_train = dataset.filter(f.col('u').isin(uids) is False)
-print('write to local')
-dataset_train.write.parquet(f"file://{current_dir}/dataset_train.parquet")
-dataset_test.write.parquet(f"file://{current_dir}/dataset_test.parquet")
+def split_by_user(
+    ratings: DataFrame, test_fraction: float = 0.2, seed: int = 9999, columns: Columns = DEFAULT_COLUMNS
+) -> tuple[DataFrame, DataFrame]:
+    """Hold out a fraction of every user's ratings and return (train, test).
+
+    Splitting within users, not between them, keeps every test user in the training data, which SVD++ needs
+    to predict anything personal. Each user keeps at least one training rating.
+    """
+    if not 0 < test_fraction < 1:
+        raise ValueError(f'test_fraction must be between 0 and 1, got {test_fraction!r}')
+    user = Window.partitionBy(columns.user)
+    order = F.xxhash64(columns.user, columns.item, F.lit(seed))
+    ranked = (
+        clean_ratings(ratings, columns)
+        .withColumn('_rank', F.row_number().over(user.orderBy(order, columns.item)))
+        .withColumn('_is_test', F.col('_rank') <= F.floor(F.count('*').over(user) * test_fraction))
+    )
+    train = ranked.filter(~F.col('_is_test')).drop('_rank', '_is_test')
+    test = ranked.filter('_is_test').drop('_rank', '_is_test')
+    return train, test

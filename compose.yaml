@@ -1,0 +1,53 @@
+---
+# Input is read from ./data (seen as /input). Output goes to the volume "output", which the spark user of the
+# image may write to whatever your user ID is. Rebuild after code changes: the image contains the code.
+#
+# Local mode, everything in one container:
+#   docker compose run --rm --build app /input/ratings.parquet /output/top_n.parquet
+# Cluster of one master and two workers:
+#   docker compose --profile cluster up -d --build --scale worker=2
+#   docker compose run --rm app --master spark://master:7077 /input/ratings.parquet /output/top_n.parquet
+#   docker compose --profile cluster down
+# Copy the output to the host:
+#   docker compose run --rm -T --entrypoint tar app -C /output -c top_n.parquet | tar -x -C data
+x-spark: &spark
+  image: spark-svdpp
+  build: .
+  init: true
+  volumes:
+    - ${DATA_DIR:-./data}:/input:ro
+    - output:/output
+
+services:
+  app:
+    <<: *spark
+    entrypoint: [python3, -m, spark_svdpp.cli]
+    environment:
+      # In local mode the driver does all the work, so this is all the memory Spark has.
+      PYSPARK_SUBMIT_ARGS: --driver-memory ${DRIVER_MEMORY:-4g} pyspark-shell
+    profiles: [app]
+
+  master:
+    <<: *spark
+    command: [/opt/spark/bin/spark-class, org.apache.spark.deploy.master.Master, --host, master]
+    ports:
+      - 127.0.0.1:${SPARK_UI_PORT:-8080}:8080
+    profiles: [cluster]
+
+  worker:
+    <<: *spark
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - --cores
+      - "${WORKER_CORES:-2}"
+      - --memory
+      - ${WORKER_MEMORY:-2g}
+      - --work-dir
+      - /tmp/work
+      - spark://master:7077
+    depends_on: [master]
+    profiles: [cluster]
+
+volumes:
+  output:
