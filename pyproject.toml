@@ -1,3 +1,14 @@
+[project]
+name = "spark-svdpp"
+version = "0.1.0"
+description = "SVD++ for top-N recommendation on Apache Spark"
+readme = "README.md"
+requires-python = ">=3.14"
+# PySpark is not listed: it must match the Spark in the Docker base image, which contains it.
+dependencies = [
+    "numpy>=2.5.5",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["spark: needs Java and starts a Spark session"]
@@ -5,7 +16,6 @@ addopts = "--strict-markers"
 
 [tool.ruff]
 line-length = 110
-target-version = "py311"
 
 [tool.ruff.lint]
 select = ["B", "C4", "D", "E", "F", "G010", "I", "PGH", "T10", "UP", "W"]
@@ -16,3 +26,9 @@ convention = "numpy"
 
 [tool.ruff.format]
 quote-style = "single"
+
+[dependency-groups]
+dev = [
+    "prek>=0.6.2",
+    "pytest>=9.2.0",
+]
