@@ -87,41 +87,6 @@ docker compose run --rm -T --entrypoint tar app -C /output -c top_n.parquet | ta
 | `WORKER_CORES`, `WORKER_MEMORY`  | `2`, `2g`  | size of each worker                    |
 | `SPARK_UI_PORT`                  | `8080`     | port of the Spark UI in cluster mode   |
 
-## Accuracy
-
-Test RMSE on MovieLens 100K with 20 factors, 20 epochs and 20% of every user's ratings held out. Predicting
-the global mean gives 1.120.
-
-| `--blocks` | Test RMSE |
-| ---------- | --------- |
-| 1          | 0.912     |
-| 4          | 0.924     |
-| 16         | 0.951     |
-
-More blocks train in parallel but need more epochs for the same accuracy.
-
-## Development
-
-Run the example and the tests in Docker:
-
-```bash
-docker compose run --rm --build --entrypoint python3 app examples/svdpp_example.py
-docker compose run --rm --build -u root -v ./tests:/app/tests:ro -v ./pyproject.toml:/app/pyproject.toml:ro \
-  --entrypoint sh app -c "pip3 install -q pytest && python3 -m pytest -p no:cacheprovider"
-```
-
-For editor support and the Git hooks, install the development packages with Python 3.10:
-
-```bash
-python3.10 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt
-prek install
-```
-
-[prek](https://prek.j178.dev) runs the hooks in `.pre-commit-config.yaml` on every commit. To run them on all
-files, use `prek run --all-files`.
-
 ## References
 
 - [Factorization Meets the Neighborhood: A Multifaceted Collaborative Filtering Model. Yehuda Koren, KDD’08](https://www.cs.rochester.edu/twiki/pub/Main/HarpSeminar/Factorization_Meets_the_Neighborhood-_a_Multifaceted_Collaborative_Filtering_Model.pdf)
