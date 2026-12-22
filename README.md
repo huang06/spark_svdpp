@@ -32,7 +32,8 @@ Everything runs in one container:
 docker compose run --rm --build app /input/ratings.parquet /output/top_n.parquet
 ```
 
-`--build` is needed after every code change, because the image contains the code. To see all options:
+`--build` is needed after every code change, because the image contains the code. `docker compose build` only
+builds it. To see all options:
 
 ```bash
 docker compose run --rm app --help
@@ -43,9 +44,9 @@ docker compose run --rm app --help
 Start a standalone cluster, submit to it, and stop it again. The Spark UI is on <http://localhost:8080>.
 
 ```bash
-docker compose --profile cluster up -d --build --scale worker=2
+docker compose up -d --build --scale worker=2
 docker compose run --rm app --master spark://master:7077 /input/ratings.parquet /output/top_n.parquet
-docker compose --profile cluster down
+docker compose down
 ```
 
 All containers run on one machine, so this checks distributed behaviour but is not faster than local mode.

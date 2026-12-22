@@ -5,9 +5,9 @@
 # Local mode, everything in one container:
 #   docker compose run --rm --build app /input/ratings.parquet /output/top_n.parquet
 # Cluster of one master and two workers:
-#   docker compose --profile cluster up -d --build --scale worker=2
+#   docker compose up -d --build --scale worker=2
 #   docker compose run --rm app --master spark://master:7077 /input/ratings.parquet /output/top_n.parquet
-#   docker compose --profile cluster down
+#   docker compose down
 # Copy the output to the host:
 #   docker compose run --rm -T --entrypoint tar app -C /output -c top_n.parquet | tar -x -C data
 x-spark: &spark
@@ -25,14 +25,13 @@ services:
     environment:
       # In local mode the driver does all the work, so this is all the memory Spark has.
       PYSPARK_SUBMIT_ARGS: --driver-memory ${DRIVER_MEMORY:-4g} pyspark-shell
-    profiles: [app]
+    profiles: [app]  # only started by "docker compose run app"
 
   master:
     <<: *spark
     command: [/opt/spark/bin/spark-class, org.apache.spark.deploy.master.Master, --host, master]
     ports:
       - 127.0.0.1:${SPARK_UI_PORT:-8080}:8080
-    profiles: [cluster]
 
   worker:
     <<: *spark
@@ -47,7 +46,6 @@ services:
       - /tmp/work
       - spark://master:7077
     depends_on: [master]
-    profiles: [cluster]
 
 volumes:
   output:
