@@ -1,7 +1,5 @@
 # PySpark implementation of SVD++ for Top-N Recommendation
 
-![pyspark-flow](img/pyspark-flow.png)
-
 SVD++ predicts the rating of user *u* for item *i* from biases, latent factors and the set of items
 *I(u)* that the user has rated:
 
