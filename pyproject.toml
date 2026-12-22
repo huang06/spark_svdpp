@@ -5,7 +5,7 @@ addopts = "--strict-markers"
 
 [tool.ruff]
 line-length = 110
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["B", "C4", "D", "E", "F", "G010", "I", "PGH", "T10", "UP", "W"]

@@ -1,4 +1,3 @@
-# The official image provides Spark, PySpark, Java 17 and Python 3.10, but not NumPy.
 FROM spark:3.5.8-scala2.12-java17-python3-ubuntu
 USER root
 RUN install -d -o spark -g spark /output
