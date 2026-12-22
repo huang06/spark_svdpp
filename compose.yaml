@@ -1,0 +1,39 @@
+x-spark: &spark
+  image: spark-svdpp
+  build: .
+  init: true
+  volumes:
+    - ${DATA_DIR:-./data}:/input:ro
+    - output:/output
+
+services:
+  app:
+    <<: *spark
+    entrypoint: [python3, -m, spark_svdpp.cli]
+    environment:
+      # In local mode the driver does all the work, so this is all the memory Spark has.
+      PYSPARK_SUBMIT_ARGS: --driver-memory ${DRIVER_MEMORY:-4g} pyspark-shell
+    profiles: [app]  # only started by "docker compose run app"
+
+  master:
+    <<: *spark
+    command: [/opt/spark/bin/spark-class, org.apache.spark.deploy.master.Master, --host, master]
+    ports:
+      - 127.0.0.1:${SPARK_UI_PORT:-8080}:8080
+
+  worker:
+    <<: *spark
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - --cores
+      - "${WORKER_CORES:-2}"
+      - --memory
+      - ${WORKER_MEMORY:-2g}
+      - --work-dir
+      - /tmp/work
+      - spark://master:7077
+    depends_on: [master]
+
+volumes:
+  output:

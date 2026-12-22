@@ -1,423 +1,204 @@
-"""An implementation of SVD++ in PySpark."""
-import time
+"""SVD++ on Spark: distributed training, prediction and top-N recommendation.
 
-import numpy as np
-import pyspark
+Ratings are partitioned by user, so each user's parameters live in exactly one partition and stay on the
+executors. Only the item parameters are broadcast, trained locally in each partition and averaged per epoch.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+from pyspark import RDD, StorageLevel
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
 from pyspark.sql.types import (
+    ArrayType,
     DoubleType,
+    FloatType,
     IntegerType,
-    StringType,
     StructField,
     StructType,
 )
 
-from ..utils.dataset import Dataset
+from spark_svdpp.algos.kernel import (
+    ItemParams,
+    SVDppConfig,
+    UpdateSum,
+    UserBlock,
+    recommend_block,
+    train_block,
+    user_vectors,
+)
+from spark_svdpp.utils.dataset import DEFAULT_COLUMNS, Columns, clean_ratings, index_items
 
-DEFAULT_LOGLEVEL = 'ERROR'
-
-
-def get_u_impl_fdb(n_users: int, n_factors: int, ur: dict[int, list[int]], yj: np.ndarray) -> np.ndarray:
-    """Compute user implicit feedback."""
-    # check parameters
-    if not isinstance(n_users, int) and n_users <= 0:
-        raise ValueError
-    if not isinstance(n_factors, int) and n_factors <= 0:
-        raise ValueError
-    if not isinstance(ur, dict):
-        raise TypeError
-    for u_index, i_indices in ur.items():
-        if not isinstance(u_index, int) and u_index >= 0:
-            raise TypeError
-        if not isinstance(i_indices, list):
-            raise TypeError
-        if not all(isinstance(i_index, int) and i_index >= 0 for i_index in i_indices):
-            raise ValueError
-    if not isinstance(yj, np.ndarray):
-        raise TypeError
-
-    u_impl_fdb = np.zeros((n_users, n_factors), np.float32)
-    for user_index, item_indices in ur.items():
-        sqrt_iu = np.sqrt(len(item_indices))
-        for j in item_indices:
-            u_impl_fdb[user_index] += yj[j] / sqrt_iu
-    if u_impl_fdb.shape != (n_users, n_factors):
-        raise AssertionError
-    return u_impl_fdb
+logger = logging.getLogger(__name__)
 
 
-def map_sgd(
-    loss_list: list[tuple[int, int, float]],
-    bi: np.ndarray,
-    bu: np.ndarray,
-    qi: np.ndarray,
-    pu: np.ndarray,
-    yj: np.ndarray,
-    u_impl_fdb: np.ndarray,
-    lr_bi: float | int,
-    lr_bu: float | int,
-    lr_qi: float | int,
-    lr_pu: float | int,
-    lr_yj: float | int,
-    reg_bi: float | int,
-    reg_bu: float | int,
-    reg_qi: float | int,
-    reg_pu: float | int,
-    reg_yj: float | int,
-    ur: dict[int, list[int]],
-) -> tuple[
-    tuple[str, np.ndarray],
-    tuple[str, np.ndarray],
-    tuple[str, np.ndarray],
-    tuple[str, np.ndarray],
-    tuple[str, np.ndarray],
-]:
-    """Update paramaters."""
-    for i, u, loss in loss_list:
-        # update parameters
-        Iu = ur[u]
-        sqrt_iu = np.sqrt(len(Iu))
-        # update bu[u]
-        bu[u] += lr_bu * (loss - reg_bu * bu[u])
-        # update bi[i]
-        bi[i] += lr_bi * (loss - reg_bi * bi[i])
-        # update pu[u]
-        pu[u] += lr_pu * (loss * qi[i] - reg_pu * pu[u])
-        # update qi[i]
-        qi[i] += lr_qi * (loss * (pu[u] + u_impl_fdb[u]) - reg_qi * qi[i])
-        # update yj[i]
-        for j in Iu:
-            yj[j] += lr_yj * (loss * qi[i] / sqrt_iu - reg_yj * yj[j])
-    return (('bi', bi), ('bu', bu), ('qi', qi), ('pu', pu), ('yj', yj))
+@dataclass
+class SVDppModel:
+    """A fitted SVD++ model. User parameters stay distributed in ``blocks``."""
 
+    spark: SparkSession
+    config: SVDppConfig
+    columns: Columns
+    global_mean: float
+    item_ids: list
+    item_params: ItemParams
+    blocks: RDD
+    user_field: StructField
+    item_field: StructField
+    train_rmse: list[float] = field(default_factory=list)
 
-def map_loss(
-    indices: list[tuple[int, int]],
-    ratings: list[float | int],
-    global_mean: int | float,
-    bi: np.ndarray,
-    bu: np.ndarray,
-    qi: np.ndarray,
-    pu: np.ndarray,
-    u_impl_fdb: np.ndarray,
-) -> list[tuple[int, int, float]]:
-    """Compute loss."""
-    # check parameters
-    if not isinstance(indices, list):
-        raise TypeError
-    if not all(isinstance(i, int) and isinstance(u, int) and i >= 0 and u >= 0 for (i, u) in indices):
-        raise ValueError
-    if not all(isinstance(r, (float, int)) for r in ratings):
-        raise TypeError
-    if not isinstance(global_mean, (int, float)):
-        raise TypeError
-    if not isinstance(bi, np.ndarray):
-        raise TypeError
-    if not isinstance(bu, np.ndarray):
-        raise TypeError
-    if not isinstance(qi, np.ndarray):
-        raise TypeError
-    if not isinstance(pu, np.ndarray):
-        raise TypeError
-    if not isinstance(u_impl_fdb, np.ndarray):
-        raise TypeError
+    def recommend(self, top_n: int = 10) -> DataFrame:
+        """Return the ``top_n`` best unseen items of every training user as (item, user, prediction, rank)."""
+        if not isinstance(top_n, int) or top_n <= 0:
+            raise ValueError(f'top_n must be a positive integer, got {top_n!r}')
+        shared = self.spark.sparkContext.broadcast((self.item_params, self.item_ids))
+        global_mean = self.global_mean
 
-    loss_list = []
-    for (i, u), r in zip(indices, ratings):
-        # compute loss
-        dot = 0.0
-        dot += qi[i].dot(pu[u] + u_impl_fdb[u])
-        loss = r - (global_mean + 1.5 * bu[u] + bi[i] + dot)
-        loss_list.append((i, u, loss))
-    return loss_list
+        def score(block: UserBlock) -> Iterator[tuple]:
+            params, item_ids = shared.value
+            for user_id, item, prediction, rank in recommend_block(block, params, global_mean, top_n):
+                yield item_ids[item], user_id, prediction, rank
 
+        schema = StructType(
+            [
+                self.item_field,
+                self.user_field,
+                StructField(self.columns.prediction, DoubleType()),
+                StructField('rank', IntegerType()),
+            ]
+        )
+        return self.spark.createDataFrame(self.blocks.flatMap(score), schema)
 
-def get_top_n_items(
-    indices: tuple[tuple[int, int], tuple[int, int]],
-    top_n: int,
-    global_mean: int | float,
-    bi: np.ndarray,
-    bu: np.ndarray,
-    qi: np.ndarray,
-    pu: np.ndarray,
-    u_impl_fdb: np.ndarray,
-    item_index_id: dict,
-    user_index_id: dict,
-) -> list[tuple[int, int, float, int]]:
-    """Get top-N items for each user."""
-    # check parameters
-    if not isinstance(indices, tuple):
-        raise TypeError
-    if not isinstance(indices[0], tuple):
-        raise TypeError
-    if not isinstance(indices[1], tuple):
-        raise TypeError
-    if not isinstance(indices[0][0], int):
-        raise TypeError
-    if not isinstance(indices[0][1], int):
-        raise TypeError
-    if not isinstance(indices[1][0], int):
-        raise TypeError
-    if not isinstance(indices[1][1], int):
-        raise TypeError
-    if not isinstance(top_n, int) and top_n <= 0:
-        raise ValueError
-    if not isinstance(global_mean, (int, float)):
-        raise TypeError
-    if not isinstance(bi, np.ndarray):
-        raise TypeError
-    if not isinstance(bu, np.ndarray):
-        raise TypeError
-    if not isinstance(qi, np.ndarray):
-        raise TypeError
-    if not isinstance(pu, np.ndarray):
-        raise TypeError
-    if not isinstance(u_impl_fdb, np.ndarray):
-        raise TypeError
-    if not isinstance(item_index_id, dict):
-        raise TypeError
-    if not all((isinstance(index, int) and index >= 0) for index in item_index_id.keys()):
-        raise ValueError
-    if not isinstance(user_index_id, dict):
-        raise TypeError
-    if not all((isinstance(index, int) and index >= 0) for index in user_index_id.keys()):
-        raise ValueError
+    def predict(self, pairs: DataFrame) -> DataFrame:
+        """Add a prediction column to a DataFrame of (user, item) pairs.
 
-    i_start, i_end = indices[0]
-    u_start, u_end = indices[1]
-    pu = pu[u_start:u_end]
-    u_impl_fdb = u_impl_fdb[u_start:u_end]
-    qi = qi[i_start:i_end]
-    bu = bu[u_start:u_end]
-    bi = bi[i_start:i_end]
-    iumat = global_mean + (1.5 * bu) + bi.reshape(bi.size, 1) + qi.dot((pu + u_impl_fdb).T)
-    uimat = iumat.T
-    urmat = np.argsort(-uimat, axis=1)[:, :top_n]
-    output = []
-    for user_idx, item_indices in enumerate(urmat):
-        user_id = user_index_id[user_idx + u_start]
-        for rank, item_idx in enumerate(item_indices):
-            rating_pred = float(uimat[user_idx, item_idx])
-            item_id = item_index_id[item_idx + i_start]
-            output.append((item_id, user_id, rating_pred, rank + 1))
-    return output
+        Unknown users or items contribute nothing, so the prediction falls back to the remaining bias terms.
+        """
+        users, items = self._user_factors(), self._item_factors()
+        dot = F.aggregate(F.zip_with('_pu', '_qi', lambda x, y: x * y), F.lit(0.0), lambda acc, x: acc + x)
+        prediction = F.lit(self.global_mean)
+        for term in (F.col('_bu'), F.col('_bi'), dot):
+            prediction = prediction + F.coalesce(term.cast('double'), F.lit(0.0))
+        return (
+            pairs.join(users, self.columns.user, 'left')
+            .join(items, self.columns.item, 'left')
+            .withColumn(self.columns.prediction, prediction)
+            .select(*pairs.columns, self.columns.prediction)
+        )
 
+    def rmse(self, ratings: DataFrame) -> float:
+        """Return the root mean squared error on a DataFrame of ratings."""
+        error = F.col(self.columns.rating) - F.col(self.columns.prediction)
+        value = self.predict(ratings).agg(F.sqrt(F.avg(error * error))).first()[0]
+        if value is None:
+            raise ValueError('cannot compute the RMSE of an empty DataFrame')
+        return value
 
-def run(
-    spark: pyspark.sql.SparkSession, n_pars: int, input_data_path: str, output_data_path: str | None
-) -> None:
-    """Run the application."""
-    # check parameters
-    if not isinstance(spark, pyspark.sql.SparkSession):
-        raise TypeError
-    if not isinstance(n_pars, int) and n_pars <= 0:
-        raise ValueError
-    if not isinstance(input_data_path, str):
-        raise ValueError
-    if not isinstance(output_data_path, str):
-        raise ValueError
-    if not input_data_path.endswith('.parquet'):
-        raise ValueError
-    if not output_data_path.endswith('.parquet'):
-        raise ValueError
+    def unpersist(self) -> None:
+        """Release the cached user parameters."""
+        self.blocks.unpersist()
 
-    # 1. Set up arguments
-    # data arguments
-    item_col = 'i'
-    user_col = 'u'
-    rating_col = 'r'
-    # algorithm arguments
-    n_samples_per_partition = None
-    n_epochs = 1
-    n_factors = 32
-    top_n = 10
-    rstate = np.random.RandomState(9999)
-    lr_bu = 0.007
-    lr_bi = 0.007
-    lr_qi = 0.007
-    lr_pu = 0.007
-    lr_yj = 0.007
-    reg_bu = 0.02
-    reg_bi = 0.02
-    reg_qi = 0.02
-    reg_pu = 0.02
-    reg_yj = 0.02
+    def _user_factors(self) -> DataFrame:
+        shared = self.spark.sparkContext.broadcast(self.item_params)
 
-    # 2. Set up SparkSession
-    sc = spark.sparkContext
-    sc.setLogLevel(DEFAULT_LOGLEVEL)
-
-    # 3. Load data and transform data into spark dataframe dtype
-    print('load data')
-    dataset = Dataset()
-    dataset.load_dataset(spark, input_data_path, item_col, user_col, rating_col, n_pars)
-    n_items = dataset.n_items
-    n_users = dataset.n_users
-    indents = ' ' * 4
-    print(f'{indents}number of items in the training data: {n_items}')
-    print(f'{indents}number of users in the training data: {n_users}')
-    train = dataset.train  # a list of (item_idx, user_idx, rating) tuples
-    print('cache the training data')
-    train.cache().count()
-
-    # 4. Initialize and broadcast parameters
-    # 4.1 initialize parameters
-    print('initialize the parameters')
-    ur = dataset.ur
-    global_mean = train.flatMap(lambda x: x[1]).mean()
-    assert isinstance(global_mean, float)
-    assert global_mean > 0
-    bu = np.zeros(n_users, np.float32)
-    bi = np.zeros(n_items, np.float32)
-    qi = rstate.normal(0, 0.1, (n_items, n_factors)).astype(np.float32)
-    pu = rstate.normal(0, 0.1, (n_users, n_factors)).astype(np.float32)
-    yj = rstate.normal(0, 0.1, (n_items, n_factors)).astype(np.float32)
-
-    print('compute the user_implicit_feedback')
-    u_impl_fdb = get_u_impl_fdb(n_users, n_factors, ur, yj)
-    assert isinstance(u_impl_fdb, np.ndarray)
-    assert u_impl_fdb.shape == (n_users, n_factors)
-
-    # 4.2 broadcast the parameters to the cluster
-    print('broadcast the parameters to the cluster')
-    globla_mean_bcast = sc.broadcast(global_mean)
-    bu_bcast = sc.broadcast(bu)
-    bi_bcast = sc.broadcast(bi)
-    qi_bcast = sc.broadcast(qi)
-    pu_bcast = sc.broadcast(pu)
-    yj_bcast = sc.broadcast(yj)
-    u_impl_fdb_bcast = sc.broadcast(u_impl_fdb)
-    item_index_id_bcast = sc.broadcast(dataset.item_index_id)
-    user_index_id_bcast = sc.broadcast(dataset.user_index_id)
-
-    # 5. Update the parameters
-    ur_bcast = sc.broadcast(ur)
-    for current_epoch in range(n_epochs):
-        print(f'epoch {current_epoch+1}')
-        t1 = time.time()
-        # 5.1 get a sampled subset of training data
-        if n_samples_per_partition is not None:
-            samples_rdd = dataset.get_samples(k=n_samples_per_partition)
-        else:
-            samples_rdd = train
-        # 5.2 compute loss
-        loss_rdd = samples_rdd.map(
-            lambda x: map_loss(
-                indices=x[0],
-                ratings=x[1],
-                u_impl_fdb=u_impl_fdb_bcast.value,
-                global_mean=globla_mean_bcast.value,
-                bi=bi_bcast.value,
-                bu=bu_bcast.value,
-                qi=qi_bcast.value,
-                pu=pu_bcast.value,
+        def rows(block: UserBlock) -> Iterator[tuple]:
+            return zip(
+                block.user_ids, block.bu.tolist(), user_vectors(block, shared.value).tolist(), strict=True
             )
+
+        schema = StructType(
+            [self.user_field, StructField('_bu', FloatType()), StructField('_pu', ArrayType(FloatType()))]
+        )
+        return self.spark.createDataFrame(self.blocks.flatMap(rows), schema)
+
+    def _item_factors(self) -> DataFrame:
+        schema = StructType(
+            [self.item_field, StructField('_bi', FloatType()), StructField('_qi', ArrayType(FloatType()))]
+        )
+        rows = zip(self.item_ids, self.item_params.bi.tolist(), self.item_params.qi.tolist(), strict=True)
+        return self.spark.createDataFrame(list(rows), schema)
+
+
+class SVDpp:
+    """SVD++ estimator."""
+
+    def __init__(self, config: SVDppConfig | None = None, columns: Columns = DEFAULT_COLUMNS) -> None:
+        self.config = config or SVDppConfig()
+        self.columns = columns
+
+    def fit(self, ratings: DataFrame, n_blocks: int | None = None) -> SVDppModel:
+        """Train on a DataFrame of ratings.
+
+        ``n_blocks`` is the number of user partitions trained in parallel (default: Spark's parallelism).
+        More blocks run faster, but the item parameters are averaged over more partial solutions, so more
+        epochs are needed for the same accuracy.
+        """
+        config, columns = self.config, self.columns
+        spark = ratings.sparkSession
+        sc = spark.sparkContext
+        if n_blocks is None:
+            n_blocks = sc.defaultParallelism
+        if not isinstance(n_blocks, int) or n_blocks <= 0:
+            raise ValueError(f'n_blocks must be a positive integer, got {n_blocks!r}')
+
+        ratings = clean_ratings(ratings, columns).persist(StorageLevel.MEMORY_AND_DISK)
+        n_ratings, global_mean = ratings.agg(F.count('*'), F.avg(columns.rating)).first()
+        if n_ratings == 0:
+            raise ValueError('cannot train on an empty DataFrame')
+        item_ids, indexed = index_items(ratings, columns)
+        n_items = len(item_ids)
+
+        blocks = (
+            indexed.repartition(n_blocks, columns.user)
+            .sortWithinPartitions(columns.user, 'item_index')
+            .rdd.mapPartitionsWithIndex(lambda index, rows: [UserBlock.build(index, rows, config)])
+            .persist(StorageLevel.MEMORY_AND_DISK)
+        )
+        n_users = blocks.map(lambda block: len(block.user_ids)).sum()
+        ratings.unpersist()
+        logger.info(
+            'training on %d ratings, %d users, %d items in %d blocks', n_ratings, n_users, n_items, n_blocks
         )
 
-        n_samples = loss_rdd.map(len).sum()
-        print(f'{indents}number of samples: {n_samples}')
+        params = ItemParams.initialize(n_items, config)
+        history: list[float] = []
+        for epoch in range(config.n_epochs):
+            shared = sc.broadcast(params)
 
-        # 5.3 update parameters
-        params_rdd = loss_rdd.map(
-            lambda loss_list: map_sgd(
-                loss_list=loss_list,
-                bi=bi_bcast.value,
-                bu=bu_bcast.value,
-                qi=qi_bcast.value,
-                pu=pu_bcast.value,
-                yj=yj_bcast.value,
-                u_impl_fdb=u_impl_fdb_bcast.value,
-                lr_bi=lr_bi,
-                lr_bu=lr_bu,
-                lr_qi=lr_qi,
-                lr_pu=lr_pu,
-                lr_yj=lr_yj,
-                reg_bi=reg_bi,
-                reg_bu=reg_bu,
-                reg_qi=reg_qi,
-                reg_pu=reg_pu,
-                reg_yj=reg_yj,
-                ur=ur_bcast.value,
+            def step(block: UserBlock, shared=shared, epoch=epoch) -> tuple:
+                return train_block(block, shared.value, global_mean, config, epoch)
+
+            trained = blocks.map(step).persist(StorageLevel.MEMORY_AND_DISK)
+            total = trained.map(lambda result: result[1]).treeAggregate(
+                UpdateSum(n_items, config.n_factors), UpdateSum.add, UpdateSum.merge
             )
+            new_blocks = trained.map(lambda result: result[0]).persist(StorageLevel.MEMORY_AND_DISK)
+            new_blocks.count()
+            # Unpersist rather than destroy: Spark can still rebuild a lost partition from its lineage.
+            trained.unpersist()
+            blocks.unpersist()
+            shared.unpersist()
+            blocks, params = new_blocks, total.apply_to(params)
+
+            history.append(math.sqrt(total.squared_error / n_ratings))
+            logger.info('epoch %d/%d: training RMSE %.4f', epoch + 1, config.n_epochs, history[-1])
+            if not math.isfinite(history[-1]):
+                raise FloatingPointError(f'training diverged in epoch {epoch + 1}; lower the learning rates')
+
+        return SVDppModel(
+            spark=spark,
+            config=config,
+            columns=columns,
+            global_mean=global_mean,
+            item_ids=item_ids,
+            item_params=params,
+            blocks=blocks,
+            user_field=StructField(columns.user, ratings.schema[columns.user].dataType),
+            item_field=StructField(columns.item, ratings.schema[columns.item].dataType),
+            train_rmse=history,
         )
-
-        # 5.4 compute the average of the parameters
-        print(f'{indents}compute the average of the parameters')
-        n_paramgroups = params_rdd.getNumPartitions()
-        params_dict = (
-            params_rdd.flatMap(lambda x: x)
-            .reduceByKey(lambda arr1, arr2: arr1 + arr2)
-            .mapValues(lambda arr: arr / n_paramgroups)
-            .collectAsMap()
-        )
-        bi = params_dict['bi']
-        bu = params_dict['bu']
-        qi = params_dict['qi']
-        pu = params_dict['pu']
-        yj = params_dict['yj']
-        print(f'{indents}compute user_implicit_feedback')
-        u_impl_fdb = get_u_impl_fdb(n_users, n_factors, ur, yj)
-
-        print(f'{indents}{time.time() - t1}s')
-
-        # 5.5 broadcast the parameters to the cluster
-        print(f'{indents}broadcast the parameters to the cluster')
-        bi_bcast = sc.broadcast(bi)
-        bu_bcast = sc.broadcast(bu)
-        qi_bcast = sc.broadcast(qi)
-        pu_bcast = sc.broadcast(pu)
-        yj_bcast = sc.broadcast(yj)
-        u_impl_fdb_bcast = sc.broadcast(u_impl_fdb)
-
-    # 6. compute top-N items for each user
-    print('compute top-N items for each user')
-    rec_params = {
-        'top_n': top_n,
-        'global_mean': globla_mean_bcast.value,
-        'bu': bu_bcast.value,
-        'bi': bi_bcast.value,
-        'qi': qi_bcast.value,
-        'pu': pu_bcast.value,
-        'item_index_id': item_index_id_bcast.value,
-        'user_index_id': user_index_id_bcast.value,
-        'u_impl_fdb': u_impl_fdb_bcast.value,
-    }
-    # 6.1 create the block information
-    u_batch = 500
-    block_info = []
-    for x in range(0, n_users // u_batch + 1):
-        i_indices = (0, n_items)
-        u_indices = (x * u_batch, min(n_users, (x + 1) * u_batch))
-        block_info.append((i_indices, u_indices))
-    output_rdd = (
-        sc.parallelize(block_info, numSlices=min(len(block_info), n_pars))
-        .map(lambda indices: get_top_n_items(indices=indices, **rec_params))
-        .flatMap(lambda x: x)
-    )
-
-    # 7. create a spark dataframe
-    schema = StructType(
-        [
-            StructField(item_col, StringType()),
-            StructField(user_col, StringType()),
-            StructField(str(rating_col) + '_pred', DoubleType()),
-            StructField('rank', IntegerType()),
-        ]
-    )
-    output_sdf = output_rdd.toDF(schema)
-    output_n_rows = output_sdf.count()
-    # output_n_items = output_sdf.select([item_col]).distinct().count()
-    # output_n_users = output_sdf.select([user_col]).distinct().count()
-    print(f'number of rows: {output_n_rows}')
-    # print(f'number of items: {output_n_items}')
-    # print(f'number of users: {output_n_users}')
-    output_sdf.show(n=20)
-
-    # 8. write the result to the HDFS
-    if output_data_path is not None:
-        pass
-        # cdt = datetime.today().strftime('%Y%m%d%H%M%S')
-        # new_output_path = (
-        #     '.'.join(output_data_path.split('.')[:-1] + [cdt, 'parquet'])
-        # )
-        # print(f'write the result to {new_output_path}')
-        # output_sdf.write.parquet(new_output_path, mode='error')

@@ -1,0 +1,5 @@
+*
+!requirements.txt
+!spark_svdpp
+!examples
+**/__pycache__
