@@ -80,6 +80,39 @@ docker compose run --rm -T --entrypoint tar app -C /output -c top_n.parquet | ta
 | `WORKER_CORES`, `WORKER_MEMORY`  | `2`, `2g`  | size of each worker                    |
 | `SPARK_UI_PORT`                  | `8080`     | port of the Spark UI in cluster mode   |
 
+## Development
+
+### Set up the Git hooks
+
+Create a Python 3.11 environment with [uv](https://docs.astral.sh/uv/) and install
+[prek](https://prek.j178.dev) in it:
+
+```bash
+uv venv --python 3.11
+source .venv/bin/activate
+uv pip install prek
+prek install -t pre-commit -t commit-msg
+```
+
+The hooks in `prek.toml` now run on every commit. To run them on all files:
+
+```bash
+prek run --all-files
+```
+
+### Run the tests
+
+The tests run in Docker and start their own local Spark, so no cluster is needed:
+
+```bash
+docker compose run --rm --build -u root \
+  -v ./tests:/app/tests:ro \
+  -v ./pyproject.toml:/app/pyproject.toml:ro \
+  --entrypoint sh app -c "pip3 install -q pytest && python3 -m pytest -p no:cacheprovider"
+```
+
+To run only some of them, add a path such as `tests/test_kernel.py` after `no:cacheprovider`.
+
 ## References
 
 - [Factorization Meets the Neighborhood: A Multifaceted Collaborative Filtering Model. Yehuda Koren, KDD’08](https://www.cs.rochester.edu/twiki/pub/Main/HarpSeminar/Factorization_Meets_the_Neighborhood-_a_Multifaceted_Collaborative_Filtering_Model.pdf)
