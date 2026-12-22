@@ -12,11 +12,6 @@ executors. Only the item parameters are broadcast, trained in every block with S
 epoch, weighted by the number of ratings behind them. Recommendations leave out items that the user has
 already rated.
 
-## Requirements
-
-Docker with Compose. The image is based on `spark:3.5.8-scala2.12-java17-python3-ubuntu`, which contains
-Spark 3.5.8, Java 17 and Python 3.10.
-
 ## Demo
 
 Download [MovieLens 100K](https://grouplens.org/datasets/movielens/100k/), unpack it to `data/ml-100k` and
