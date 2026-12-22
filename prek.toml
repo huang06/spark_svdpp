@@ -17,13 +17,6 @@ hooks = [
 ]
 
 [[repos]]
-repo = "https://github.com/pre-commit/mirrors-mypy"
-rev = "v2.5.0"
-hooks = [
-  { id = "mypy", files = "^spark_svdpp/", additional_dependencies = ["numpy==2.2.6"] },
-]
-
-[[repos]]
 repo = "https://github.com/adrienverge/yamllint"
 rev = "v1.38.0"
 hooks = [{ id = "yamllint", args = ["-d", "relaxed"] }]

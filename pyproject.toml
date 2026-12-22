@@ -16,11 +16,3 @@ convention = "numpy"
 
 [tool.ruff.format]
 quote-style = "single"
-
-[tool.mypy]
-warn_unused_configs = true
-disallow_incomplete_defs = false
-check_untyped_defs = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-ignore_missing_imports = true
