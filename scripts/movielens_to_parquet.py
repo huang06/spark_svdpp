@@ -2,7 +2,7 @@
 # requires-python = ">=3.14"
 # dependencies = ["pyarrow>=22"]
 # ///
-"""Convert the ratings of MovieLens 100K to a Parquet file with the columns i, u and r."""
+"""Convert the ratings of MovieLens 100K to a Parquet file with the columns i, u, r and rated_at."""
 
 import argparse
 import sys
@@ -26,16 +26,19 @@ def parse_args() -> argparse.Namespace:
 
 
 def read_ratings(path: Path) -> pa.Table:
-    """Return the (item, user, rating) rows of a tab-separated MovieLens file."""
-    return csv.read_csv(
+    """Return the (item, user, rating, time) rows of a tab-separated MovieLens file."""
+    ratings = csv.read_csv(
         path,
-        read_options=csv.ReadOptions(column_names=['u', 'i', 'r', 't']),
+        read_options=csv.ReadOptions(column_names=['u', 'i', 'r', 'rated_at']),
         parse_options=csv.ParseOptions(delimiter='\t'),
         convert_options=csv.ConvertOptions(
             column_types={'i': pa.int32(), 'u': pa.int32(), 'r': pa.float64()},
-            include_columns=['i', 'u', 'r'],
+            include_columns=['i', 'u', 'r', 'rated_at'],
         ),
     )
+    # The file has seconds since 1970 in UTC.
+    rated_at = ratings['rated_at'].cast(pa.timestamp('s', 'UTC')).cast(pa.timestamp('us', 'UTC'))
+    return ratings.set_column(3, 'rated_at', rated_at)
 
 
 def main() -> None:

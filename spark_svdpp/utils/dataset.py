@@ -1,5 +1,6 @@
 """Validate and index rating data."""
 
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from pyspark.sql import DataFrame
@@ -23,18 +24,23 @@ class Columns(NamedTuple):
 DEFAULT_COLUMNS = Columns()
 
 
-def clean_ratings(ratings: DataFrame, columns: Columns = DEFAULT_COLUMNS) -> DataFrame:
-    """Return (user, item, rating) rows with one row per pair; repeated ratings of a pair are averaged."""
+def check_ratings(ratings: DataFrame, columns: Sequence[str], rating: str) -> None:
+    """Raise an error if a column is missing, or if a row has a null in one of them or a NaN rating."""
     missing = [name for name in columns if name not in ratings.columns]
     if missing:
         raise ValueError(f'columns {missing} not in data, which has {ratings.columns}')
-    selected = ratings.select(columns.user, columns.item, F.col(columns.rating).cast('double'))
-    invalid = F.isnan(columns.rating)
+    invalid = F.isnan(F.col(rating).cast('double'))
     for name in columns:
         invalid = invalid | F.col(name).isNull()
-    n_invalid = selected.filter(invalid).count()
+    n_invalid = ratings.filter(invalid).count()
     if n_invalid:
-        raise ValueError(f'{n_invalid} rows have a null user, a null item or an invalid rating')
+        raise ValueError(f'{n_invalid} rows have a null in {", ".join(columns)} or an invalid rating')
+
+
+def clean_ratings(ratings: DataFrame, columns: Columns = DEFAULT_COLUMNS) -> DataFrame:
+    """Return (user, item, rating) rows with one row per pair; repeated ratings of a pair are averaged."""
+    check_ratings(ratings, columns, columns.rating)
+    selected = ratings.select(columns.user, columns.item, F.col(columns.rating).cast('double'))
     return selected.groupBy(columns.user, columns.item).agg(F.avg(columns.rating).alias(columns.rating))
 
 

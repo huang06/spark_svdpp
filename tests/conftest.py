@@ -5,12 +5,13 @@ from spark_svdpp.utils.synthetic import make_ratings
 
 
 @pytest.fixture(scope='session')
-def spark():
+def spark(tmp_path_factory):
     session = (
         SparkSession.builder.master('local[2]')
         .appName('pytest-spark-svdpp')
         .config('spark.ui.enabled', 'false')
         .config('spark.sql.shuffle.partitions', '4')
+        .config('spark.sql.catalog.lake.warehouse', str(tmp_path_factory.mktemp('warehouse')))
         .getOrCreate()
     )
     yield session
