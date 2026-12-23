@@ -5,15 +5,20 @@ x-spark: &spark
   volumes:
     - ${DATA_DIR:-./data}:/input:ro
     - output:/output
+    - warehouse:/warehouse
 
 services:
-  app:
+  app: &app
     <<: *spark
     entrypoint: [python3, -m, spark_svdpp.cli]
     environment:
       # In local mode the driver does all the work, so this is all the memory Spark has.
       PYSPARK_SUBMIT_ARGS: --driver-memory ${DRIVER_MEMORY:-4g} pyspark-shell
-    profiles: [app]  # only started by "docker compose run app"
+    profiles: [app]  # only started by "docker compose run"
+
+  lake:
+    <<: *app
+    entrypoint: [python3, -m, spark_svdpp.lake_cli]
 
   master:
     <<: *spark
@@ -37,3 +42,4 @@ services:
 
 volumes:
   output:
+  warehouse:
