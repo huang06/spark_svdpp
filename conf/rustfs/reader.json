@@ -1,0 +1,21 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "admin:GetTableCatalog",
+        "admin:GetTableBucket",
+        "admin:GetTableNamespace",
+        "admin:GetTable",
+        "admin:GetTableMetadata"
+      ],
+      "Resource": ["arn:aws:s3:::lake", "arn:aws:s3:::lake/*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketLocation", "s3:ListBucket", "s3:GetObject"],
+      "Resource": ["arn:aws:s3:::lake", "arn:aws:s3:::lake/*"]
+    }
+  ]
+}

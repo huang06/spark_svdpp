@@ -5,13 +5,15 @@ from spark_svdpp.utils.synthetic import make_ratings
 
 
 @pytest.fixture(scope='session')
-def spark(tmp_path_factory):
+def spark():
     session = (
         SparkSession.builder.master('local[2]')
         .appName('pytest-spark-svdpp')
         .config('spark.ui.enabled', 'false')
         .config('spark.sql.shuffle.partitions', '4')
-        .config('spark.sql.catalog.lake.warehouse', str(tmp_path_factory.mktemp('warehouse')))
+        # Most tests of the tables use this catalog instead of "lake", so they need no other service.
+        .config('spark.sql.catalog.memory', 'org.apache.iceberg.spark.SparkCatalog')
+        .config('spark.sql.catalog.memory.catalog-impl', 'org.apache.iceberg.inmemory.InMemoryCatalog')
         .getOrCreate()
     )
     yield session

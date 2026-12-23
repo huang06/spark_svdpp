@@ -38,10 +38,12 @@ Start a [standalone Spark cluster](https://spark.apache.org/docs/4.1.4/spark-sta
 stop it again. While it runs, the Spark UI is on <http://localhost:8080>.
 
 ```bash
-docker compose up -d --build --scale worker=2
+docker compose up -d --build --scale worker=2 master worker
 docker compose run --rm app --master spark://master:7077 --overwrite /input/ratings.parquet /output/top_n.parquet
 docker compose down
 ```
+
+Always name the services after `up`; without names, it starts every service of the project.
 
 All containers run on one machine, so this shows distributed behaviour but is not faster than local mode.
 
