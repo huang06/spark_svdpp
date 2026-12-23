@@ -1,17 +1,30 @@
+# These defaults are for a demo on your own machine only. Set other values in the environment or in a file .env,
+# before the first start.
+x-admin: &admin
+  RUSTFS_ACCESS_KEY: ${LAKE_ACCESS_KEY:-demo-only-admin}
+  RUSTFS_SECRET_KEY: ${LAKE_SECRET_KEY:-demo-only-admin-secret}
+
+x-reader: &reader
+  AWS_ACCESS_KEY_ID: ${LAKE_READER_ACCESS_KEY:-demo-only-reader}
+  AWS_SECRET_ACCESS_KEY: ${LAKE_READER_SECRET_KEY:-demo-only-reader-secret}
+
 x-spark: &spark
   image: spark-svdpp
   build: .
   init: true
+  environment: &spark-environment
+    AWS_ACCESS_KEY_ID: ${LAKE_ACCESS_KEY:-demo-only-admin}
+    AWS_SECRET_ACCESS_KEY: ${LAKE_SECRET_KEY:-demo-only-admin-secret}
   volumes:
     - ${DATA_DIR:-./data}:/input:ro
     - output:/output
-    - warehouse:/warehouse
 
 services:
   app: &app
     <<: *spark
     entrypoint: [python3, -m, spark_svdpp.cli]
     environment:
+      <<: *spark-environment
       # In local mode the driver does all the work, so this is all the memory Spark has.
       PYSPARK_SUBMIT_ARGS: --driver-memory ${DRIVER_MEMORY:-4g} pyspark-shell
     profiles: [app]  # only started by "docker compose run"
@@ -19,6 +32,10 @@ services:
   lake:
     <<: *app
     entrypoint: [python3, -m, spark_svdpp.lake_cli]
+    profiles: [lake]
+    depends_on: &needs-lake
+      rustfs-setup:
+        condition: service_completed_successfully
 
   master:
     <<: *spark
@@ -40,6 +57,60 @@ services:
       - spark://master:7077
     depends_on: [master]
 
+  # The storage and the Iceberg catalog. It starts together with a service that needs it.
+  rustfs:
+    image: rustfs/rustfs:1.1.0
+    environment: *admin
+    volumes:
+      - lake:/data
+    mem_limit: 1g
+    healthcheck:
+      test: [CMD, curl, -fsS, http://127.0.0.1:9000/health/ready]
+      interval: 2s
+      retries: 30
+    profiles: &lake-profiles [lake, trino, duckdb]
+
+  rustfs-setup:
+    image: rustfs/rustfs:1.1.0
+    entrypoint: [sh, /setup/setup.sh]
+    environment:
+      <<: *admin
+      READER_ACCESS_KEY: ${LAKE_READER_ACCESS_KEY:-demo-only-reader}
+      READER_SECRET_KEY: ${LAKE_READER_SECRET_KEY:-demo-only-reader-secret}
+    volumes:
+      - ./conf/rustfs:/setup:ro
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    profiles: *lake-profiles
+
+  trino:
+    image: trinodb/trino:484
+    environment: *reader
+    working_dir: /app
+    volumes:
+      - ./conf/trino/lake.properties:/etc/trino/catalog/lake.properties:ro
+      - ./examples:/app/examples:ro
+    ports:
+      - 127.0.0.1:${TRINO_PORT:-8081}:8080
+    mem_limit: 2g
+    depends_on: *needs-lake
+    profiles: [trino]
+
+  duckdb:
+    image: duckdb/duckdb:2.0.1
+    entrypoint: [/duckdb, -init, /lake.sql]
+    environment: *reader
+    working_dir: /app
+    volumes:
+      - ./conf/duckdb/lake.sql:/lake.sql:ro
+      - ./examples:/app/examples:ro
+      - duckdb:/root/.duckdb
+    mem_limit: 1g
+    depends_on: *needs-lake
+    profiles: [duckdb]
+
 volumes:
   output:
-  warehouse:
+  lake:
+  duckdb:

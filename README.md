@@ -44,5 +44,6 @@ For another user, change `--user` to a number from 1 to 943.
 
 - [Run on your own ratings](docs/running.md): input format, local and cluster mode, output
 - [Iceberg tables](docs/iceberg.md): import ratings, train, read recommendations with SQL
+- [Spark, Trino and DuckDB](docs/engines.md): the same SQL on the same tables in three engines
 - [Algorithm](docs/algorithm.md): the idea of SVD++, how it trains on Spark, references
 - [Development](docs/development.md): dependencies, Git hooks, tests

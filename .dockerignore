@@ -1,5 +1,5 @@
 *
-!conf
+!conf/spark
 !pyproject.toml
 !uv.lock
 !spark_svdpp

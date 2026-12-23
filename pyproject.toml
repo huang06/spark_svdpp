@@ -11,7 +11,10 @@ dependencies = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["spark: needs Java and starts a Spark session"]
+markers = [
+    "spark: needs Java and starts a Spark session",
+    "rustfs: needs the service rustfs",
+]
 addopts = "--strict-markers"
 
 [tool.ruff]

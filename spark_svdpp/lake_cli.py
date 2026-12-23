@@ -1,4 +1,4 @@
-"""Command line interface of the Iceberg tables: import ratings, train on them and publish the result."""
+"""Command line interface of the Iceberg tables: import data, train on it and publish the result."""
 
 import argparse
 import logging
@@ -25,6 +25,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add_column_arguments(command)
     command.add_argument('--time-col', default='rated_at')
 
+    command = commands.add_parser('import-movies', help='replace the movie titles', **options)
+    command.set_defaults(run=import_movies)
+    command.add_argument('input', help='the file u.item of MovieLens 100K')
+
     command = commands.add_parser('train', help='train on the ratings table and publish the top k', **options)
     command.set_defaults(run=train)
     command.add_argument('--run-id', help='ID of a failed run to replace; leave out for a new run')
@@ -43,6 +47,16 @@ def import_ratings(lake: Lake, args: argparse.Namespace) -> None:
     columns = Columns(args.item_col, args.user_col, args.rating_col)
     n_changes = lake.import_ratings(lake.spark.read.parquet(args.input), columns, args.time_col)
     logger.info('%d new or changed ratings', n_changes)
+
+
+def import_movies(lake: Lake, args: argparse.Namespace) -> None:
+    """Import the movie titles of MovieLens 100K."""
+    # The file has more columns, which Spark ignores.
+    movies = lake.spark.read.csv(
+        args.input, sep='|', quote='', encoding='ISO-8859-1', schema='i bigint, title string'
+    )
+    lake.import_movies(movies)
+    logger.info('%d movies', lake.spark.table(lake.movies).count())
 
 
 def train(lake: Lake, args: argparse.Namespace) -> None:

@@ -1,4 +1,4 @@
-"""Iceberg tables for ratings, training runs and recommendations."""
+"""Iceberg tables for ratings, movie titles, training runs and recommendations."""
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -7,11 +7,13 @@ from spark_svdpp.utils.dataset import DEFAULT_COLUMNS, Columns, check_ratings
 
 
 class Lake:
-    """The tables ``ratings``, ``runs`` and ``top_k`` in one namespace, which are created if needed."""
+    """The tables ``ratings``, ``movies``, ``runs`` and ``top_k`` in one namespace, created if needed."""
 
     def __init__(self, spark: SparkSession, namespace: str = 'lake.svdpp') -> None:
         self.spark = spark
-        self.ratings, self.runs, self.top_k = (f'{namespace}.{name}' for name in ('ratings', 'runs', 'top_k'))
+        self.ratings, self.movies, self.runs, self.top_k = (
+            f'{namespace}.{name}' for name in ('ratings', 'movies', 'runs', 'top_k')
+        )
         if spark.catalog.tableExists(self.top_k):  # the last one to be created
             return
         spark.sql(f'CREATE NAMESPACE IF NOT EXISTS {namespace}')
@@ -20,6 +22,7 @@ class Lake:
             USING iceberg""")
         # Without an order, a merge writes one small file per shuffle partition.
         spark.sql(f'ALTER TABLE {self.ratings} WRITE ORDERED BY u, i')
+        spark.sql(f'CREATE TABLE IF NOT EXISTS {self.movies} (i BIGINT, title STRING) USING iceberg')
         spark.sql(f"""
             CREATE TABLE IF NOT EXISTS {self.runs} (
                 run_id STRING, ratings_snapshot_id BIGINT,
@@ -82,6 +85,18 @@ class Lake:
         finally:
             changes.unpersist()
         return n_changes
+
+    def import_movies(self, movies: DataFrame) -> None:
+        """Replace the movie titles by the rows (i, title)."""
+        movies = movies.select(F.col('i').cast('bigint'), F.col('title').cast('string'))
+        counts = movies.agg(
+            F.count('*').alias('rows'),
+            F.count_if(F.expr('i IS NOT NULL AND title IS NOT NULL')).alias('complete'),
+            F.countDistinct('i').alias('items'),
+        ).first()
+        if not counts.rows or not counts.rows == counts.complete == counts.items:
+            raise ValueError(f'each row needs a title and its own item ID, but found {counts}')
+        movies.coalesce(1).writeTo(self.movies).overwrite(F.lit(True))
 
     def ratings_snapshot(self) -> int:
         """Return the ID of the current version of the ratings."""

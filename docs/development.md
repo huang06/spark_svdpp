@@ -23,7 +23,8 @@ The tests run in Docker and start their own local Spark:
 ```bash
 docker compose run --rm --build -u root \
   -v ./tests:/app/tests:ro \
-  --entrypoint uv app run --locked pytest -p no:cacheprovider
+  --entrypoint uv lake run --locked pytest -p no:cacheprovider
 ```
 
-To run only some of them, add a path such as `tests/test_kernel.py` at the end.
+One test uses RustFS, in tables of its own. To run the others without RustFS, use the service `app` instead of
+`lake` and add `-m "not rustfs"` at the end. To run only some tests, add a path such as `tests/test_kernel.py`.

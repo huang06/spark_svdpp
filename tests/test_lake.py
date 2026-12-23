@@ -1,5 +1,6 @@
 """Tests of the Iceberg tables."""
 
+import uuid
 from datetime import datetime, timedelta
 from itertools import count
 from pathlib import Path
@@ -17,7 +18,18 @@ numbers = count()
 
 @pytest.fixture
 def lake(spark):
-    return Lake(spark, f'lake.test{next(numbers)}')
+    return Lake(spark, f'memory.test{next(numbers)}')
+
+
+@pytest.fixture
+def rustfs_lake(spark):
+    """Return tables in the configured catalog, which is RustFS."""
+    namespace = f'lake.test_{uuid.uuid4().hex}'
+    lake = Lake(spark, namespace)
+    yield lake
+    for table in (lake.ratings, lake.movies, lake.runs, lake.top_k):
+        spark.sql(f'DROP TABLE {table}')
+    spark.sql(f'DROP NAMESPACE {namespace}')
 
 
 @pytest.fixture
@@ -108,6 +120,28 @@ def test_import_command(run_cli, lake, tmp_path):
     assert contents(lake) == {(1, 2): (3, 0)}
 
 
+def titles(lake):
+    return {row.i: row.title for row in lake.spark.table(lake.movies).collect()}
+
+
+def test_import_movies_replaces_the_titles(run_cli, lake, tmp_path):
+    path = tmp_path / 'u.item'
+    for content, expected in (
+        ('1|Old (1990)|01-Jan-1990||url|0|1\n9|Gone (1990)|||url|0|1\n', {1: 'Old (1990)', 9: 'Gone (1990)'}),
+        ('1|"Q", Misérables, Les (1995)|01-Jan-1995||url|0|1\n', {1: '"Q", Misérables, Les (1995)'}),
+    ):
+        path.write_text(content, encoding='latin-1')
+        run_cli('import-movies', str(path))
+        assert titles(lake) == expected
+
+
+@pytest.mark.parametrize('rows', ["(1, 'a'), (1, 'b')", "(1, 'a'), (2, NULL)", "(1, 'a'), (NULL, 'b')"])
+def test_import_movies_rejects_bad_rows(lake, rows):
+    with pytest.raises(ValueError, match='own item ID'):
+        lake.import_movies(lake.spark.sql(f'SELECT * FROM VALUES {rows} AS t(i, title)'))
+    assert titles(lake) == {}
+
+
 def test_train_needs_ratings(run_cli):
     with pytest.raises(ValueError, match='import ratings first'):
         run_cli('train')
@@ -168,6 +202,40 @@ def test_published_run_cannot_be_replaced(train):
     train('--run-id', 'a')
     with pytest.raises(ValueError, match='already published'):
         train('--run-id', 'a')
+
+
+def test_query_shows_titles_if_they_are_known(train, lake):
+    train('--run-id', 'a', '--top-n', '2')
+    first = lake.spark.table(lake.top_k).filter('u = 5000 AND rank = 1').first().i
+    lake.import_movies(lake.spark.createDataFrame([(first, 'First (2000)')], 'i int, title string'))
+    assert [(row.rank, row.title) for row in top_k(lake, 5000).collect()] == [(1, 'First (2000)'), (2, None)]
+
+
+@pytest.mark.rustfs
+def test_whole_flow_with_rustfs(rustfs_lake, monkeypatch, ratings):
+    lake = rustfs_lake
+    monkeypatch.setattr(type(lake.spark), 'stop', lambda self: None)
+    monkeypatch.setattr(lake_cli, 'Lake', lambda spark: lake)
+    train = ['train', '--epochs', '1', '--factors', '2', '--blocks', '2', '--run-id']
+    first = ratings.selectExpr('*', "timestamp'2026-01-01' AS rated_at")
+    assert [lake.import_ratings(first), lake.import_ratings(first)] == [ratings.count(), 0]
+    assert n_snapshots(lake) == 1
+    old = lake.ratings_snapshot()
+    changed = first.filter('u = 5000').selectExpr('i', 'u', '6 - r AS r', "timestamp'2026-02-01' AS rated_at")
+    assert lake.import_ratings(changed) == changed.count() > 0
+    lake.import_movies(ratings.selectExpr('i', "concat('Movie ', i) AS title").distinct())
+
+    lake_cli.main([*train, 'a', '--snapshot-id', str(old)])
+    visible = top_k(lake, 5000).collect()
+    assert [row.rank for row in visible] == list(range(1, 11))
+    assert all(row.title.startswith('Movie ') for row in visible)
+    with monkeypatch.context() as patch:
+        patch.setattr(lake, 'mark_published', lambda run_id: None)
+        lake_cli.main([*train, 'b'])
+    assert top_k(lake, 5000).collect() == visible
+    lake_cli.main([*train, 'b', '--top-n', '4'])
+    assert len(top_k(lake, 5000).collect()) == 4
+    assert runs(lake)['a'].ratings_snapshot_id == old != runs(lake)['b'].ratings_snapshot_id
 
 
 def test_query_reads_only_the_latest_run(train, lake, capsys):
