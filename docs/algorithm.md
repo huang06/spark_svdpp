@@ -1,18 +1,12 @@
 # Algorithm
 
-SVD++ predicts the rating of user *u* for item *i* from biases, latent factors and the set of items
-*I(u)* that the user has rated:
+SVD++ predicts a rating from the average rating, the biases of the user and the item, and how well their latent
+factors match. Unlike plain matrix factorization, it also learns from *which* items a user has rated, not only
+from the scores.
 
-```text
-r(u,i) = mu + b(u) + b(i) + q(i) . (p(u) + |I(u)|^-1/2 * sum of y(j) for j in I(u))
-```
-
-## Distributed training
-
-Ratings are partitioned by user into *blocks*. The parameters of a user stay in that user's block on the
-executors. Only the item parameters are broadcast, trained in every block with SGD and averaged after each
-epoch, weighted by the number of ratings behind them. Recommendations leave out items that the user has
-already rated.
+To train on Spark, the ratings are split by user into blocks. Each block trains on its own users in parallel, and
+the item parameters, which all blocks share, are averaged after each epoch. The code is in
+[spark_svdpp/algos](../spark_svdpp/algos).
 
 ## References
 

@@ -13,7 +13,6 @@ You need Docker with Compose, `curl` and `python3`. Run the commands in the root
 
    ```bash
    curl -fLo data/ml-100k.zip https://web.archive.org/web/20241230070322id_/http://files.grouplens.org/datasets/movielens/ml-100k.zip
-   echo "50d2a982c66986937beb9ffb3aa76efe955bf3d5c6b761f4e3a7cd717c6a3229  data/ml-100k.zip" | sha256sum -c
    python3 -m zipfile -e data/ml-100k.zip data
    chmod -R a+rX data/ml-100k
    ```
@@ -43,7 +42,7 @@ For another user, change `--user` to a number from 1 to 943.
 
 ## Documentation
 
-- [Run on your own ratings](docs/running.md): input format, local and cluster mode, output, settings
-- [Iceberg tables](docs/iceberg.md): import ratings, train, read recommendations with SQL, table schemas
-- [Algorithm](docs/algorithm.md): the SVD++ model, how the training is distributed, references
+- [Run on your own ratings](docs/running.md): input format, local and cluster mode, output
+- [Iceberg tables](docs/iceberg.md): import ratings, train, read recommendations with SQL
+- [Algorithm](docs/algorithm.md): the idea of SVD++, how it trains on Spark, references
 - [Development](docs/development.md): dependencies, Git hooks, tests
