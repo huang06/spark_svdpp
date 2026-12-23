@@ -19,6 +19,7 @@ x-spark: &spark
     - ${DATA_DIR:-./data}:/input:ro
     - output:/output
 
+# Start services by name: a plain "docker compose up" also starts the command line programs.
 services:
   app: &app
     <<: *spark
@@ -27,12 +28,10 @@ services:
       <<: *spark-environment
       # In local mode the driver does all the work, so this is all the memory Spark has.
       PYSPARK_SUBMIT_ARGS: --driver-memory ${DRIVER_MEMORY:-4g} pyspark-shell
-    profiles: [app]  # only started by "docker compose run"
 
   lake:
     <<: *app
     entrypoint: [python3, -m, spark_svdpp.lake_cli]
-    profiles: [lake]
     depends_on: &needs-lake
       rustfs-setup:
         condition: service_completed_successfully
@@ -68,7 +67,6 @@ services:
       test: [CMD, curl, -fsS, http://127.0.0.1:9000/health/ready]
       interval: 2s
       retries: 30
-    profiles: &lake-profiles [lake, trino, duckdb]
 
   rustfs-setup:
     image: rustfs/rustfs:1.1.0
@@ -82,7 +80,6 @@ services:
     depends_on:
       rustfs:
         condition: service_healthy
-    profiles: *lake-profiles
 
   trino:
     image: trinodb/trino:484
@@ -95,7 +92,6 @@ services:
       - 127.0.0.1:${TRINO_PORT:-8081}:8080
     mem_limit: 2g
     depends_on: *needs-lake
-    profiles: [trino]
 
   duckdb:
     image: duckdb/duckdb:2.0.1
@@ -108,7 +104,6 @@ services:
       - duckdb:/root/.duckdb
     mem_limit: 1g
     depends_on: *needs-lake
-    profiles: [duckdb]
 
 volumes:
   output:

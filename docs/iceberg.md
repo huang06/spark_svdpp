@@ -37,6 +37,6 @@ in a Docker volume.
 
 - Run only one `import` or `train` at a time. If two write to a table at once, one of them can fail
   and must be run again. The tables stay intact.
-- `docker compose --profile "*" down` stops RustFS. With `-v`, it also deletes the tables.
+- `docker compose down` stops RustFS. With `-v`, it also deletes the tables.
 - RustFS calls its Iceberg catalog a preview, and the default passwords are for a demo only; see the
   [other limits](engines.md#limits).

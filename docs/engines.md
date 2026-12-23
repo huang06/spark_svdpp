@@ -9,7 +9,7 @@ answer.
 - **[Trino](https://trino.io)** and **[DuckDB](https://duckdb.org)** read the tables. Trino is a server for many
   users; DuckDB is a single program. RustFS refuses all writes from both.
 
-RustFS starts when a command needs it. Trino and DuckDB start only when you ask for them.
+Services are started by name. RustFS starts together with any service that needs it.
 
 ## Import and train
 
@@ -55,10 +55,10 @@ engines read.
 ## Stop
 
 ```bash
-docker compose --profile "*" down
+docker compose down
 ```
 
-This keeps the tables. Add `-v` to delete them.
+This stops everything and keeps the tables. Add `-v` to delete them.
 
 ## Limits
 
