@@ -1,4 +1,4 @@
-FROM spark:4.3.0-scala2.13-java25-ubuntu
+FROM spark:4.1.4-scala2.13-java21-ubuntu
 USER root
 COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/
 RUN install -d -o spark -g spark /output

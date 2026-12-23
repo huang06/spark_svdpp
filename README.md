@@ -94,7 +94,7 @@ docker compose run --rm -T --entrypoint tar app -C /output -c top_n.parquet | ta
 
 ## Development
 
-The image is based on `spark:4.3.0-scala2.13-java25-ubuntu`, which provides Spark, PySpark and Java 25. The
+The image is based on `spark:4.1.4-scala2.13-java21-ubuntu`, which provides Spark, PySpark and Java 21. The
 build adds uv, Python 3.14 and the dependencies in `uv.lock`. Change the dependencies with `uv add` or
 `uv lock --upgrade`, commit `pyproject.toml` and `uv.lock`, and rebuild the image. Do not add PySpark: it must
 match the Spark in the base image.
@@ -132,5 +132,5 @@ To run only some of them, add a path such as `tests/test_kernel.py` after `no:ca
 - [Factorization Meets the Neighborhood: A Multifaceted Collaborative Filtering Model. Yehuda Koren, KDD’08](https://www.cs.rochester.edu/twiki/pub/Main/HarpSeminar/Factorization_Meets_the_Neighborhood-_a_Multifaceted_Collaborative_Filtering_Model.pdf)
 - [Spark: Cluster Computing with Working Sets](https://www.usenix.org/legacy/event/hotcloud10/tech/full_papers/Zaharia.pdf)
 - [Scaling Collaborative Filtering with PySpark](https://engineeringblog.yelp.com/2018/05/scaling-collaborative-filtering-with-pyspark.html)
-- [Spark Standalone Mode](https://spark.apache.org/docs/4.3.0/spark-standalone.html)
+- [Spark Standalone Mode](https://spark.apache.org/docs/4.1.4/spark-standalone.html)
 - [NicolasHug/Surprise](https://github.com/NicolasHug/Surprise)
