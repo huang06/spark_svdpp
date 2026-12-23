@@ -28,7 +28,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     command = commands.add_parser('train', help='train on the ratings table and publish the top k', **options)
     command.set_defaults(run=train)
     command.add_argument('--run-id', help='ID of a failed run to replace; leave out for a new run')
-    command.add_argument('--snapshot-id', type=int, help='version of the ratings; leave out for the current one')
+    command.add_argument(
+        '--snapshot-id', type=int, help='version of the ratings; leave out for the current one'
+    )
     add_training_arguments(command)
 
     for command in commands.choices.values():
