@@ -4,6 +4,11 @@ This project trains the recommendation model SVD++ on Apache Spark and recommend
 the user has not rated yet. It reads ratings from Parquet files or [Iceberg](https://iceberg.apache.org) tables
 and runs in Docker, on one machine or on a Spark cluster.
 
+![Animation in five steps: import 100,000 ratings, train SVD++ in parallel with Spark, publish the recommendations as Iceberg tables in RustFS, get the same movies with the same SQL from Spark, Trino and DuckDB, then retrain and see all three change.](docs/images/flow.svg)
+
+This is the full setup, described in [Spark, Trino and DuckDB](docs/engines.md). The demo below is simpler: it only
+trains and prints recommendations, without tables or other engines.
+
 ## Demo
 
 You need Docker with Compose, `curl` and `python3`. Run the commands in the root of this repository.
